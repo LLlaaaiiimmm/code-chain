@@ -4,16 +4,20 @@ import redis from '../redis.js';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { UserService } from './User.service.js';
+import { errorLogger } from './ErrorLogger.service.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export class GenerationService {
-    constructor() {
+    constructor(bot = null) {
         this.apiKey = process.env.KIE_AI_API_KEY;
-        // Kie.ai Sora 2 API endpoint
+        // Video generation API endpoint
         this.apiUrl = `https://api.kie.ai/api/v1/jobs`;
         this.modelName = 'sora-2-text-to-video';
+        this.bot = bot; // Telegram bot instance для отправки уведомлений
+        this.userService = new UserService(); // Сервис для работы с квотами
     }
 
     // Загрузка промпта мема
@@ -29,7 +33,7 @@ export class GenerationService {
     }
 
     // Создание генерации
-    async createGeneration({ userId, memeId, name, gender, customPrompt = null }) {
+    async createGeneration({ userId, memeId, name, gender, customPrompt = null, chatId = null }) {
         try {
             const generationId = this.generateId();
             let prompt;
@@ -71,6 +75,7 @@ export class GenerationService {
             const generation = {
                 generationId,
                 userId,
+                chatId: chatId || userId, // Сохраняем chatId для отправки уведомлений
                 memeId,
                 memeName,
                 name,
@@ -156,7 +161,7 @@ export class GenerationService {
             // Обновляем статус
             await this.updateGeneration(generationId, { status: 'processing' });
 
-            // Вызов Kie.ai Sora 2 API
+            // Вызов API для генерации видео
             const videoUrl = await this.generateVideo(generation.prompt);
 
             if (videoUrl) {
@@ -164,27 +169,79 @@ export class GenerationService {
                     status: 'done',
                     videoUrl: videoUrl
                 });
+                
+                // Увеличиваем счетчик успешных генераций
+                const generation = await this.getGeneration(generationId);
+                if (generation && generation.userId) {
+                    const user = await this.userService.getUser(generation.userId);
+                    if (user) {
+                        await this.userService.updateUser(generation.userId, {
+                            successful_generations: (user.successful_generations || 0) + 1
+                        });
+                    }
+                }
+                
                 console.log(`✅ Generation ${generationId} completed successfully`);
+                
+                // Отправляем уведомление пользователю
+                await this.notifyUser(generation.chatId || generation.userId, {
+                    status: 'success',
+                    videoUrl: videoUrl,
+                    generationId: generationId
+                });
             } else {
                 throw new Error('Failed to generate video');
             }
         } catch (err) {
             console.error(`❌ Generation ${generationId} failed: ${err.message}`);
+            
+            // Логируем ошибку в систему
+            const errorData = await errorLogger.logError({
+                message: `Video generation failed: ${err.message}`,
+                stack: err.stack,
+                name: 'GenerationError',
+                source: 'Generation Service',
+                context: { generationId }
+            });
+            
             await this.updateGeneration(generationId, {
                 status: 'failed',
-                error: err.message
+                error: err.message,
+                errorId: errorData.id
             });
+            
+            // Получаем генерацию для доступа к chatId и userId
+            const generation = await this.getGeneration(generationId);
+            if (generation) {
+                // Увеличиваем счетчик ошибок
+                if (generation.userId) {
+                    const user = await this.userService.getUser(generation.userId);
+                    if (user) {
+                        await this.userService.updateUser(generation.userId, {
+                            failed_generations: (user.failed_generations || 0) + 1
+                        });
+                    }
+                }
+                
+                // Отправляем уведомление об ошибке
+                await this.notifyUser(generation.chatId || generation.userId, {
+                    status: 'failed',
+                    error: err.message,
+                    errorId: errorData.id,
+                    generationId: generationId
+                });
+            }
         }
     }
 
-    // Генерация видео через Kie.ai Sora 2 API
+    // Генерация видео через API
     async generateVideo(prompt) {
         try {
             if (!this.apiKey) {
-                throw new Error('Kie.ai API key not configured');
+                throw new Error('API key not configured');
             }
 
-            console.log('🎬 Starting video generation with Kie.ai Sora 2...');
+            console.log('🎬 Starting video generation...');
             
             // Определяем, является ли prompt объектом или строкой
             let promptData;
@@ -197,7 +254,7 @@ export class GenerationService {
                 console.log('Prompt:', promptData);
             }
 
-            // Создание задачи через Kie.ai Sora 2 API
+            // Создание задачи через API
             const response = await axios.post(
                 `${this.apiUrl}/createTask`,
                 {
@@ -205,7 +262,7 @@ export class GenerationService {
                     input: {
                         prompt: promptData,
                         aspect_ratio: 'portrait', // 9:16 формат (1080x1920)
-                        n_frames: '8', // 8 секунд
+                        n_frames: "10", 
                         remove_watermark: true
                     }
                 },
@@ -227,7 +284,7 @@ export class GenerationService {
                 
                 // Специальная обработка для ошибки 402 (недостаточно кредитов)
                 if (errorCode === 402) {
-                    throw new Error(`❌ Недостаточно кредитов на Kie.ai API: ${errorMsg}`);
+                    throw new Error(`❌ Недостаточно кредитов: ${errorMsg}`);
                 }
                 
                 throw new Error(`API Error (${errorCode}): ${errorMsg}`);
@@ -251,7 +308,7 @@ export class GenerationService {
                 
                 // Проверяем ошибку в response
                 if (err.response.data.code === 402) {
-                    throw new Error(`❌ Недостаточно кредитов на Kie.ai API: ${err.response.data.msg}`);
+                    throw new Error(`❌ Недостаточно кредитов: ${err.response.data.msg}`);
                 }
                 
                 throw new Error(`API Error (${err.response.data.code}): ${err.response.data.msg || 'Unknown error'}`);
@@ -430,5 +487,195 @@ export class GenerationService {
         return Object.values(memeCounts)
             .sort((a, b) => b.count - a.count)
             .slice(0, 10);
+    }
+
+    // Отправка уведомления пользователю о завершении генерации
+    async notifyUser(chatId, data) {
+        if (!this.bot) {
+            console.log('⚠️ Bot instance not provided, skipping notification');
+            return;
+        }
+
+        try {
+            if (data.status === 'success' && data.videoUrl) {
+                console.log(`📤 Sending video to user ${chatId}...`);
+                
+                try {
+                    // Пытаемся отправить видео
+                    await this.bot.telegram.sendVideo(
+                        chatId,
+                        { url: data.videoUrl },
+                        { 
+                            caption: '✅ Ваше видео готово!\n\n🎬 Генерация успешно завершена!\n\n⚠️ ВАЖНО: Сохраните видео прямо сейчас!',
+                            reply_markup: {
+                                inline_keyboard: [
+                                    [{ text: '👥 Поделиться с другом', switch_inline_query: '' }],
+                                    [{ text: '🎬 Создать ещё', callback_data: 'catalog' }],
+                                    [{ text: '�  Главное меню', callback_data: 'main_menu' }]
+                                ]
+                            }
+                        }
+                    );
+                    console.log(`✅ Video sent successfully to user ${chatId}`);
+                    
+                    // Если это был custom prompt - отправляем админам
+                    const generation = await this.getGeneration(data.generationId);
+                    if (generation && generation.memeId === 'custom' && generation.prompt) {
+                        await this.sendCustomPromptToAdmins(generation);
+                    }
+                } catch (videoErr) {
+                    console.error(`❌ Failed to send video, sending link instead:`, videoErr.message);
+                    
+                    // Если не удалось отправить видео, отправляем ссылку
+                    await this.bot.telegram.sendMessage(
+                        chatId,
+                        `✅ Ваше видео готово!\n\n🎬 Генерация успешно завершена!\n\n🔗 Ссылка на видео: ${data.videoUrl}\n\n⚠️ ВАЖНО: Сохраните видео прямо сейчас!`,
+                        {
+                            reply_markup: {
+                                inline_keyboard: [
+                                    [{ text: '👥 Поделиться с другом', switch_inline_query: '' }],
+                                    [{ text: '🎬 Создать ещё', callback_data: 'catalog' }],
+                                    [{ text: '�  Главное меню', callback_data: 'main_menu' }]
+                                ]
+                            }
+                        }
+                    );
+                }
+            } else if (data.status === 'failed') {
+                console.log(`📤 Sending failure notification to user ${chatId}...`);
+                
+                // Получаем генерацию для возврата квоты
+                const generation = await this.getGeneration(data.generationId);
+                if (generation && generation.userId) {
+                    // Возвращаем квоту пользователю
+                    await this.userService.refundQuota(generation.userId);
+                    console.log(`💰 Refunded quota for user ${generation.userId}`);
+                }
+                
+                // Формируем упрощённое сообщение об ошибке
+                const errorId = data.errorId || 'UNKNOWN';
+                await this.bot.telegram.sendMessage(
+                    chatId,
+                    `❌ К сожалению, не удалось создать видео.\n\n` +
+                    `Ошибка номер ${errorId}. Обратитесь к менеджеру @aiviral_manager с номером ошибки.\n\n` +
+                    `💰 Ваша генерация возвращена на баланс.`,
+                    {
+                        reply_markup: {
+                            inline_keyboard: [
+                                [{ text: '🔄 Попробовать снова', callback_data: 'catalog' }],
+                                [{ text: '🏠 Главное меню', callback_data: 'main_menu' }]
+                            ]
+                        }
+                    }
+                );
+                console.log(`✅ Failure notification sent to user ${chatId}`);
+            }
+        } catch (err) {
+            console.error(`❌ Failed to send notification to user ${chatId}:`, err.message);
+        }
+    }
+
+    // Отправка custom промпта админам
+    async sendCustomPromptToAdmins(generation) {
+        try {
+            const { ADMINS } = await import('../config.js');
+            const adminBotToken = process.env.BOT_TOKEN_ADMIN;
+            
+            if (!adminBotToken || !ADMINS || ADMINS.length === 0) {
+                console.log('⚠️ Admin bot not configured, skipping prompt notification');
+                return;
+            }
+            
+            const { Telegraf } = await import('telegraf');
+            const adminBot = new Telegraf(adminBotToken);
+            
+            const time = new Date(generation.createdAt).toLocaleString('ru-RU');
+            let message = `✍️ ПОЛЬЗОВАТЕЛЬСКИЙ ПРОМПТ\n\n`;
+            message += `⏰ Время: ${time}\n`;
+            message += `👤 User ID: ${generation.userId}\n`;
+            message += `🆔 Generation ID: ${generation.generationId}\n\n`;
+            message += `📝 Промпт:\n${generation.prompt}\n\n`;
+            message += `✅ Видео успешно сгенерировано`;
+            
+            // Отправляем всем админам
+            for (const adminId of ADMINS) {
+                try {
+                    await adminBot.telegram.sendMessage(adminId, message);
+                    console.log(`✅ Custom prompt sent to admin ${adminId}`);
+                } catch (sendErr) {
+                    console.error(`❌ Failed to notify admin ${adminId}:`, sendErr.message);
+                }
+            }
+        } catch (err) {
+            console.error('❌ Error sending custom prompt to admins:', err.message);
+        }
+    }
+
+    // Восстановление зависших генераций при старте бота
+    async recoverPendingGenerations() {
+        try {
+            console.log('🔄 Checking for pending generations...');
+            
+            // Получаем все ключи генераций
+            const keys = await redis.keys('generation:*');
+            
+            if (keys.length === 0) {
+                console.log('✅ No pending generations found');
+                return;
+            }
+            
+            let recovered = 0;
+            
+            for (const key of keys) {
+                try {
+                    const data = await redis.get(key);
+                    if (!data) continue;
+                    
+                    const generation = JSON.parse(data);
+                    
+                    // Проверяем только генерации в статусе processing
+                    if (generation.status === 'processing') {
+                        console.log(`🔄 Found pending generation: ${generation.generationId}`);
+                        console.log(`   User: ${generation.userId}, Meme: ${generation.memeName}`);
+                        
+                        // Проверяем возраст генерации (не старше 30 минут)
+                        const createdAt = new Date(generation.createdAt);
+                        const now = new Date();
+                        const ageMinutes = (now - createdAt) / 1000 / 60;
+                        
+                        if (ageMinutes > 30) {
+                            console.log(`   ⏰ Generation too old (${ageMinutes.toFixed(1)} min), marking as failed`);
+                            await this.updateGeneration(generation.generationId, {
+                                status: 'failed',
+                                error: 'Generation timeout'
+                            });
+                            continue;
+                        }
+                        
+                        console.log(`   ⏰ Age: ${ageMinutes.toFixed(1)} minutes, recovering...`);
+                        
+                        // Запускаем обработку генерации заново
+                        this.processGeneration(generation.generationId).catch(err => {
+                            console.error(`❌ Error recovering generation ${generation.generationId}:`, err.message);
+                        });
+                        
+                        recovered++;
+                        
+                        // Небольшая задержка между восстановлениями
+                        await new Promise(resolve => setTimeout(resolve, 1000));
+                    }
+                } catch (err) {
+                    console.error(`❌ Error processing key ${key}:`, err.message);
+                }
+            }
+            
+            if (recovered > 0) {
+                console.log(`✅ Recovered ${recovered} pending generation(s)`);
+            } else {
+                console.log('✅ No pending generations to recover');
+            }
+        } catch (err) {
+            console.error('❌ Error in recoverPendingGenerations:', err.message);
+        }
     }
 }

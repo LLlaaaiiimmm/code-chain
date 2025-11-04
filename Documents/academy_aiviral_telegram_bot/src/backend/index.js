@@ -18,6 +18,7 @@ import { PromoService } from '../services/Promo.service.js';
 import { PaymentFiatServiceClass } from '../services/PaymentFiat.service.js';
 import winston from 'winston';
 import { applyPlanForUser } from '../services/chatServices.js';
+import { handleMeeMemeLavaWebhook, handleMeeMemeCryptoWebhook } from '../../meemee_bot/src/backend/meemeeWebhooks.js';
 
 const app = express();
 app.use(bodyParser.json());
@@ -404,6 +405,20 @@ app.post('/fiat_subscription', basicAuthMiddleware, async (req, res) => {
         logger.error('Error processing payment: ', error);
         res.status(500).json({ error: 'Internal server error' });
     }
+});
+
+// ============================================
+// MeeMee Bot Webhooks
+// ============================================
+
+// MeeMee Lava webhook
+app.post('/webhook/meemee/lava', async (req, res) => {
+    await handleMeeMemeLavaWebhook(req, res);
+});
+
+// MeeMee Crypto webhook
+app.post('/webhook/meemee/crypto', async (req, res) => {
+    await handleMeeMemeCryptoWebhook(req, res);
 });
 
 app.get('/health', (req, res) => {

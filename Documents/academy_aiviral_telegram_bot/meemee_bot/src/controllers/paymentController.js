@@ -14,9 +14,27 @@ const orderService = new OrderService();
 const referralService = new ReferralService();
 const generationService = new GenerationService();
 
+// Безопасный ответ на callback query (игнорирует ошибку "query is too old")
+async function safeAnswerCbQuery(ctx, text = null) {
+    try {
+        if (text) {
+            await ctx.answerCbQuery(text);
+        } else {
+            await ctx.answerCbQuery();
+        }
+    } catch (error) {
+        if (error.description && error.description.includes('query is too old')) {
+            console.log('⚠️ Query is too old, ignoring...');
+        } else {
+            console.error('❌ Error in answerCbQuery:', error);
+        }
+    }
+}
+
 // Обработчик "Купить видео"
 export async function handleBuy(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
         // Создаём кнопки для всех пакетов
         const packageButtons = Object.keys(PACKAGES).map(key => {
             const pkg = PACKAGES[key];
@@ -44,6 +62,8 @@ export async function handleBuy(ctx) {
 // Обработчик выбора пакета
 export async function handleSelectPackage(ctx, packageKey) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         const pkg = PACKAGES[packageKey];
         if (!pkg) {
             return await ctx.answerCbQuery('Пакет не найден', { show_alert: true });
@@ -63,14 +83,26 @@ export async function handleSelectPackage(ctx, packageKey) {
         message += `\n📊 Цена за 1 видео: ${pricePerVideo}₽\n\n`;
         message += `Выберите способ оплаты:`;
         
+        // Формируем кнопки оплаты в зависимости от настроек
+        const paymentButtons = [];
+        
+        if (process.env.CARD_ENABLED === 'true') {
+            paymentButtons.push([{ text: '💵 Карта', callback_data: `pay_card_${packageKey}` }]);
+        }
+        
+        if (process.env.CRYPTO_ENABLED === 'true') {
+            paymentButtons.push([{ text: '💎 Крипта', callback_data: `pay_crypto_${packageKey}` }]);
+        }
+        
+        if (process.env.STARS_ENABLED === 'true') {
+            paymentButtons.push([{ text: '⭐ Stars', callback_data: `pay_stars_${packageKey}` }]);
+        }
+        
+        paymentButtons.push([{ text: '🔙 Назад', callback_data: 'buy' }]);
+        
         await ctx.editMessageText(message, {
             reply_markup: {
-                inline_keyboard: [
-                    [{ text: '💵 Карта', callback_data: `pay_card_${packageKey}` }],
-                    [{ text: '💎 Крипта', callback_data: `pay_crypto_${packageKey}` }],
-                    [{ text: '⭐ Stars (скоро)', callback_data: 'pay_stars_soon' }],
-                    [{ text: '🔙 Назад', callback_data: 'buy' }]
-                ]
+                inline_keyboard: paymentButtons
             }
         });
     } catch (err) {
@@ -82,6 +114,8 @@ export async function handleSelectPackage(ctx, packageKey) {
 // Обработчик оплаты картой
 export async function handlePayCard(ctx, packageKey = 'single') {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         ctx.session = ctx.session || {};
         ctx.session.waitingFor = 'email';
         ctx.session.selectedPackage = packageKey;
@@ -107,6 +141,8 @@ export async function handlePayCard(ctx, packageKey = 'single') {
 // Обработчик оплаты криптой
 export async function handlePayCrypto(ctx, packageKey = 'single') {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         ctx.session = ctx.session || {};
         ctx.session.selectedPackage = packageKey;
         
@@ -126,13 +162,19 @@ export async function handlePayCrypto(ctx, packageKey = 'single') {
 // Обработчик выбора криптовалюты
 export async function handleCryptoSelect(ctx, crypto, packageKey = 'single') {
     try {
-        console.log('💎 Crypto selected:', { crypto, packageKey });
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log('🎯 [PaymentController] handleCryptoSelect called');
+        console.log(`📊 Params: crypto=${crypto}, packageKey=${packageKey}`);
+        console.log(`👤 User: ${ctx.from.id} (@${ctx.from.username})`);
         
         const chains = SUPPORTED_CRYPTO[crypto];
-        console.log('🔗 Available chains:', chains);
+        console.log(`🔗 Available chains for ${crypto}:`, chains?.length || 0);
         
         if (!chains || chains.length === 0) {
-            console.error('❌ No chains found for crypto:', crypto);
+            console.error(`❌ No chains found for crypto: ${crypto}`);
+            console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
             return await ctx.answerCbQuery('Эта криптовалюта временно недоступна');
         }
         
@@ -160,15 +202,26 @@ export async function handleCryptoSelect(ctx, crypto, packageKey = 'single') {
 // Обработчик выбора сети
 export async function handleChainSelect(ctx, crypto, chain, packageKey = 'single') {
     try {
-        console.log('🔗 Chain selected:', { crypto, chain, packageKey });
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log('🎯 [PaymentController] handleChainSelect called');
+        console.log(`📊 Params: crypto=${crypto}, chain=${chain}, packageKey=${packageKey}`);
+        console.log(`👤 User: ${ctx.from.id} (@${ctx.from.username})`);
         
         const userId = ctx.from.id;
         const payCurrency = chain.replace(/_/g, ' ');
         const pkg = PACKAGES[packageKey];
         
-        console.log('💰 Payment params:', { userId, payCurrency, amount: pkg.usdt, package: packageKey });
+        console.log('💰 Payment params prepared:');
+        console.log(`  - userId: ${userId}`);
+        console.log(`  - payCurrency: ${payCurrency}`);
+        console.log(`  - amount: ${pkg.usdt} USDT`);
+        console.log(`  - package: ${packageKey}`);
+        console.log(`  - generations: ${pkg.generations}`);
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
         
-        // Создаём платёж
+        console.log('🚀 Calling paymentCryptoService.createPayment...');
         const payment = await paymentCryptoService.createPayment({
             userId,
             amount: pkg.usdt,
@@ -176,10 +229,19 @@ export async function handleChainSelect(ctx, crypto, chain, packageKey = 'single
             package: packageKey
         });
         
+        console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
+        console.log('📥 Payment service response received');
+        console.log(`Response type: ${typeof payment}`);
+        console.log(`Has error: ${!!payment.error}`);
+        
         if (payment.error) {
-            console.error('❌ Payment creation error:', payment.error);
+            console.error('❌ Payment creation failed with error:', payment.error);
+            console.log('━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━');
             return await ctx.answerCbQuery(payment.error, { show_alert: true });
         }
+        
+        console.log('✅ Payment created successfully!');
+        console.log(`Order ID: ${payment.orderId}`);
         
         // Правильно извлекаем данные
         const address = payment.output.address;
@@ -216,19 +278,73 @@ export async function handleChainSelect(ctx, crypto, chain, packageKey = 'single
 // Проверка статуса платежа
 export async function handleCheckPayment(ctx, orderId) {
     try {
+        console.log(`🔍 Checking payment status for order: ${orderId}`);
+        
         const order = await orderService.getOrderById(orderId);
         
         if (!order) {
+            console.log(`❌ Order not found: ${orderId}`);
             return await ctx.answerCbQuery('Заказ не найден', { show_alert: true });
         }
         
         if (order.isPaid) {
+            console.log(`✅ Order already paid: ${orderId}`);
             return await ctx.answerCbQuery('Этот заказ уже оплачен!', { show_alert: true });
         }
         
-        // В реальности здесь должна быть проверка через API
-        // Пока просто сообщаем, что проверяем
+        // Показываем что проверяем
         await ctx.answerCbQuery('⏳ Проверяем транзакцию...');
+        
+        // Проверяем статус через API 0xProcessing
+        console.log(`📡 Checking payment status via API for order: ${orderId}`);
+        const result = await paymentCryptoService.checkPaymentStatus(orderId);
+        
+        if (result.error) {
+            console.log(`❌ Error checking payment: ${result.error}`);
+            await ctx.reply('❌ Ошибка проверки платежа. Попробуйте позже.');
+            return;
+        }
+        
+        if (result.status === 'paid') {
+            console.log(`✅ Payment confirmed for order: ${orderId}`);
+            
+            // Отмечаем заказ как оплаченный
+            await orderService.markAsPaid(orderId);
+            
+            // Добавляем генерации
+            const pkg = PACKAGES[order.package];
+            await userService.addPaidQuota(order.userId, pkg.generations);
+            
+            // Обрабатываем кешбэк
+            try {
+                await referralService.processExpertCashback(order.userId, order.amount);
+            } catch (cashbackErr) {
+                console.error('⚠️ Cashback error:', cashbackErr.message);
+            }
+            
+            // Уведомляем пользователя
+            await ctx.reply(
+                `✅ Оплата подтверждена!\n\n` +
+                `${pkg.emoji} ${pkg.title}\n` +
+                `💎 Добавлено генераций: ${pkg.generations}\n\n` +
+                `Теперь вы можете создавать видео!`,
+                {
+                    reply_markup: {
+                        inline_keyboard: [
+                            [{ text: '🎬 Создать видео', callback_data: 'catalog' }],
+                            [{ text: '👤 Личный кабинет', callback_data: 'profile' }]
+                        ]
+                    }
+                }
+            );
+        } else {
+            console.log(`⏳ Payment still pending for order: ${orderId}`);
+            await ctx.reply(
+                '⏳ Платеж ещё не поступил\n\n' +
+                'Пожалуйста, подождите несколько минут после отправки транзакции.\n\n' +
+                '💡 Обычно подтверждение занимает 1-5 минут.'
+            );
+        }
         
     } catch (err) {
         console.error('❌ Error in handleCheckPayment:', err);
@@ -284,6 +400,7 @@ export async function handlePaymentSuccess(bot, orderId) {
 // Обработчик "О проекте"
 export async function handleAbout(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
         await ctx.editMessageText(MESSAGES.ABOUT, { reply_markup: ABOUT_KEYBOARD });
     } catch (err) {
         console.error('❌ Error in handleAbout:', err);
@@ -294,6 +411,8 @@ export async function handleAbout(ctx) {
 // Обработчик реферальной программы
 export async function handleReferral(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         if (!REFERRAL_ENABLED) {
             return await ctx.answerCbQuery('⏳ Реферальная программа скоро будет доступна!', { show_alert: true });
         }
@@ -311,6 +430,8 @@ export async function handleReferral(ctx) {
 // Обработчик пользовательской реферальной ссылки
 export async function handleRefUser(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         const userId = ctx.from.id;
         const botName = process.env.BOT_NAME || 'meemee_bot';
         const refLink = referralService.generateUserReferralLink(userId, botName);
@@ -335,6 +456,8 @@ export async function handleRefUser(ctx) {
 // Обработчик экспертной реферальной ссылки
 export async function handleRefExpert(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         const userId = ctx.from.id;
         const botName = process.env.BOT_NAME || 'meemee_bot';
         const refLink = referralService.generateExpertReferralLink(userId, botName);
@@ -374,6 +497,8 @@ export async function handlePayStarsSoon(ctx) {
 // Обработчик личного кабинета
 export async function handleProfile(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         const userId = ctx.from.id;
         const user = await userService.getUser(userId);
         const generations = await generationService.getUserGenerations(userId);
@@ -403,6 +528,8 @@ export async function handleProfile(ctx) {
 // Обработчик истории генераций
 export async function handleProfileHistory(ctx) {
     try {
+        await ctx.answerCbQuery(); // Убираем индикатор загрузки
+        
         const userId = ctx.from.id;
         const generations = await generationService.getUserGenerations(userId);
         

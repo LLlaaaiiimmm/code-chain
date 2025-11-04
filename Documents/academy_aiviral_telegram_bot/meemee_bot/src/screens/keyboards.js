@@ -38,6 +38,12 @@ export function createCatalogKeyboard(page = 0, itemsPerPage = 5) {
         buttons.push(navButtons);
     }
     
+    // Кнопка для создания по своему промпту
+    buttons.push([{
+        text: '✍️ Создать свой мем',
+        callback_data: 'custom_prompt'
+    }]);
+    
     buttons.push([{
         text: '🔙 Главное меню',
         callback_data: 'main_menu'
@@ -97,20 +103,30 @@ export function createAfterPaymentKeyboard() {
 export async function createMainMenuKeyboard(userId) {
     const user = await userService.getUser(userId);
     const freeQuota = user?.free_quota || 0;
+    const paidQuota = user?.paid_quota || 0;
+    const totalQuota = freeQuota + paidQuota;
     
     const buttons = [];
     
-    // Если есть бесплатные генерации, показываем кнопку
+    // ЗАКОММЕНТИРОВАНО: Старая кнопка бесплатной генерации
+    // if (freeQuota > 0) {
+    //     buttons.push([{
+    //         text: `🎁 Использовать бесплатную генерацию (осталось: ${freeQuota})`,
+    //         callback_data: 'use_free_generation'
+    //     }]);
+    // }
+    
+    // Новая кнопка "Бесплатный мем" - показываем только если есть бесплатная квота
     if (freeQuota > 0) {
         buttons.push([{
-            text: `🎁 Использовать бесплатную генерацию (осталось: ${freeQuota})`,
-            callback_data: 'use_free_generation'
+            text: '🎁 Бесплатный мем',
+            callback_data: 'catalog'
         }]);
     }
     
     // Остальные кнопки меню
     buttons.push(
-        [{ text: '🎬 Доступные мемы', callback_data: 'catalog' }],
+        [{ text: '🎬 Создать мем', callback_data: 'catalog' }],
         [{ text: '💳 Купить видео', callback_data: 'buy' }],
         [{ text: '👤 Личный кабинет', callback_data: 'profile' }],
         [{ text: '🎁 Приведи друга', callback_data: 'referral' }],

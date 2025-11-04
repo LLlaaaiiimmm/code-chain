@@ -1,4 +1,4 @@
-export const ADMINS = [470239748, 892965815];
+export const ADMINS = [1323534384, 1916527652];
 
 // Пакеты генераций
 export const PACKAGES = {
@@ -6,40 +6,40 @@ export const PACKAGES = {
         title: '1 видео',
         emoji: '🎬',
         generations: 1,
-        usdt: 5.8,
-        rub: 580,
+        usdt: 6.2,
+        rub: 500,
         stars: 100,
-        offerIdLava: 'YOUR_LAVA_OFFER_ID_SINGLE'
+        offerIdLava: '536aaf04-481a-456d-bc8f-3569757ef25f'
+    },
+    pack_5: {
+        title: '5 видео',
+        emoji: '📦',
+        generations: 5,
+        usdt: 27.9,
+        rub: 2250,
+        stars: 500,
+        discount: '10%',
+        offerIdLava: 'f9e490bf-dae3-44b1-8897-691bd60650af'
     },
     pack_10: {
         title: '10 видео',
-        emoji: '📦',
-        generations: 10,
-        usdt: 50,
-        rub: 5000,
-        stars: 900,
-        discount: '15%',
-        offerIdLava: 'YOUR_LAVA_OFFER_ID_PACK10'
-    },
-    pack_100: {
-        title: '100 видео',
         emoji: '🎁',
-        generations: 100,
-        usdt: 400,
-        rub: 40000,
-        stars: 7500,
-        discount: '30%',
-        offerIdLava: 'YOUR_LAVA_OFFER_ID_PACK100'
+        generations: 10,
+        usdt: 52.7,
+        rub: 4250,
+        stars: 1000,
+        discount: '15%',
+        offerIdLava: 'b1b89b1d-76b7-44f2-a09c-290b74a4abd8'
     },
-    pack_300: {
-        title: '300 видео',
+    pack_50: {
+        title: '50 видео',
         emoji: '💎',
-        generations: 300,
-        usdt: 1000,
-        rub: 100000,
-        stars: 20000,
-        discount: '40%',
-        offerIdLava: 'YOUR_LAVA_OFFER_ID_PACK300'
+        generations: 50,
+        usdt: 61.2,
+        rub: 5000,
+        stars: 5000,
+        discount: '20%',
+        offerIdLava: '9b19dfbe-2d5c-48f8-b885-0cb526d6de7c'
     }
 };
 
@@ -79,7 +79,7 @@ export const STARS_ENABLED = process.env.STARS_ENABLED === 'true';
 export const MESSAGES = {
     WELCOME: '🎬 Добро пожаловать в MeeMee!\n\nСоздавай персонализированные вирусные видео-мемы с твоим именем!\n\nВыбери действие:',
     
-    ABOUT: '📱 О проекте MeeMee\n\nMeeMee — это платформа для создания персонализированных вирусных видео-мемов.\n\n✨ Как это работает:\n1. Выбери понравившийся мем\n2. Введи своё имя и пол\n3. Получи уникальное видео!\n\n💰 Стоимость: 1 видео = 580₽ / 5.8 USDT\n\n📹 Видео создаётся за 1-3 минуты\n⚠️ Сохраняй видео сразу - повторно получить нельзя!\n\n❓ FAQ доступен по кнопке ниже',
+    ABOUT: '📱 О проекте MeeMee\n\nMeeMee — это платформа для создания персонализированных вирусных видео-мемов.\n\n✨ Как это работает:\n1. Выбери понравившийся мем\n2. Введи своё имя и пол\n3. Получи уникальное видео!\n\n💰 Стоимость: 1 видео = 500₽ / 6.2 USDT\n\n📹 Видео создаётся за 1-3 минуты\n⚠️ Сохраняй видео сразу - повторно получить нельзя!\n\n❓ FAQ доступен по кнопке ниже',
     
     MEMES_CATALOG: '🎬 Доступные мемы\n\nВыбери мем для генерации:',
     
@@ -116,14 +116,16 @@ export const MESSAGES = {
         let message = `👤 Личный кабинет\n\n`;
         message += `🆔 ID: ${user.userId}\n`;
         message += `📝 Имя: ${user.firstName || 'не указано'}\n\n`;
+        
+        // Баланс генераций
+        const usedFree = user.used_free_quota || 0;
+        const usedPaid = user.used_paid_quota || 0;
+        const availableFree = user.free_quota || 0;
+        const availablePaid = user.paid_quota || 0;
+        
         message += `🎬 Баланс генераций:\n`;
-        message += `├─ 🎁 Бесплатных: ${user.free_quota || 0}\n`;
-        message += `├─ 💎 Платных: ${user.paid_quota || 0}\n`;
-        message += `└─ 📊 Всего доступно: ${(user.free_quota || 0) + (user.paid_quota || 0)}\n\n`;
-        message += `📈 Статистика:\n`;
-        message += `├─ ✅ Успешно: ${user.successful_generations || 0}\n`;
-        message += `├─ ❌ Ошибок: ${user.failed_generations || 0}\n`;
-        message += `└─ 💰 Потрачено: ${user.total_spent || 0}₽\n\n`;
+        message += `├─ 🎁 Доступно бесплатных: ${availableFree}\n`;
+        message += `└─ 💎 Доступно платных: ${availablePaid}\n\n`;
         
         // Добавляем реферальную статистику
         if (referralStats) {
@@ -142,15 +144,16 @@ export const MESSAGES = {
             }
         }
         
-        if (generations && generations.length > 0) {
-            message += `🎬 Последние генерации:\n`;
-            const recent = generations.slice(0, 5);
-            recent.forEach((gen, idx) => {
-                const statusEmoji = gen.status === 'done' ? '✅' : gen.status === 'failed' ? '❌' : '⏳';
-                const date = new Date(gen.createdAt).toLocaleDateString('ru-RU');
-                message += `${idx + 1}. ${statusEmoji} ${gen.memeName} (${date})\n`;
-            });
-        }
+        // ЗАКОММЕНТИРОВАНО: Последние генерации
+        // if (generations && generations.length > 0) {
+        //     message += `🎬 Последние генерации:\n`;
+        //     const recent = generations.slice(0, 5);
+        //     recent.forEach((gen, idx) => {
+        //         const statusEmoji = gen.status === 'done' ? '✅' : gen.status === 'failed' ? '❌' : '⏳';
+        //         const date = new Date(gen.createdAt).toLocaleDateString('ru-RU');
+        //         message += `${idx + 1}. ${statusEmoji} ${gen.memeName} (${date})\n`;
+        //     });
+        // }
         
         return message;
     },
@@ -212,8 +215,8 @@ export const REFERRAL_TYPE_KEYBOARD = {
 
 export const ABOUT_KEYBOARD = {
     inline_keyboard: [
-        [{ text: '📺 YouTube канал', url: 'https://youtube.com/@meemee' }],
-        [{ text: '❓ FAQ', url: 'https://teletype.in/@meemee/faq' }],
+        [{ text: '📺 YouTube канал', url: 'https://youtube.com/@aiviral-media' }],
+        [{ text: '❓ FAQ', url: 'https://telegra.ph/MeeMee-FAQ-chasto-zadavaemye-voprosy-11-04' }],
         [{ text: '💬 Обратная связь', url: `https://t.me/${process.env.SUPPORT_USERNAME || 'support'}` }],
         [{ text: '🔙 Назад', callback_data: 'main_menu' }]
     ]

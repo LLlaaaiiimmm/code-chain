@@ -16,10 +16,13 @@ export class UserService {
                 lastName: lastName || null,
                 free_quota: FREE_QUOTA_PER_USER,
                 paid_quota: 0,
+                used_free_quota: 0,
+                used_paid_quota: 0,
                 total_generations: 0,
                 successful_generations: 0,
                 failed_generations: 0,
                 total_spent: 0,
+                remaining_balance: 0,
                 referralSource: refSource || null,
                 referredUsers: [],
                 expertReferrals: [],
@@ -73,12 +76,20 @@ export class UserService {
 
         if (user.free_quota > 0) {
             user.free_quota -= 1;
-            await this.updateUser(userId, { free_quota: user.free_quota });
+            user.used_free_quota = (user.used_free_quota || 0) + 1;
+            await this.updateUser(userId, { 
+                free_quota: user.free_quota,
+                used_free_quota: user.used_free_quota
+            });
             console.log(`⚖️ User ${userId}: deducted 1 free quota. Remaining: ${user.free_quota}`);
             return true;
         } else if (user.paid_quota > 0) {
             user.paid_quota -= 1;
-            await this.updateUser(userId, { paid_quota: user.paid_quota });
+            user.used_paid_quota = (user.used_paid_quota || 0) + 1;
+            await this.updateUser(userId, { 
+                paid_quota: user.paid_quota,
+                used_paid_quota: user.used_paid_quota
+            });
             console.log(`⚖️ User ${userId}: deducted 1 paid quota. Remaining: ${user.paid_quota}`);
             return true;
         }
@@ -122,6 +133,27 @@ export class UserService {
         const newFreeQuota = user.free_quota + amount;
         await this.updateUser(userId, { free_quota: newFreeQuota });
         console.log(`🎁 User ${userId}: added ${amount} free generations. Total: ${newFreeQuota}`);
+        return true;
+    }
+
+    // Уменьшение бесплатных генераций (админ)
+    async removeFreeQuota(userId, amount) {
+        const user = await this.getUser(userId);
+        if (!user) return false;
+
+        const newFreeQuota = Math.max(0, user.free_quota - amount);
+        await this.updateUser(userId, { free_quota: newFreeQuota });
+        console.log(`➖ User ${userId}: removed ${amount} free generations. Total: ${newFreeQuota}`);
+        return true;
+    }
+
+    // Установка точного количества бесплатных генераций (админ)
+    async setFreeQuota(userId, amount) {
+        const user = await this.getUser(userId);
+        if (!user) return false;
+
+        await this.updateUser(userId, { free_quota: amount });
+        console.log(`⚙️ User ${userId}: set free quota to ${amount}`);
         return true;
     }
 
